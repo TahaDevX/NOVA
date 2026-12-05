@@ -237,6 +237,7 @@ def inspect_project(path: str, max_files: int = 120):
         raise NotADirectoryError(f'Project folder not found: {root}')
     ignored = {'.git', '.venv', 'venv', 'node_modules', '__pycache__', '.next', 'dist', 'build', '.idea'}
     files = []
+    limit = max(1, min(int(max_files), 200))
     for current, dirs, names in os.walk(root):
         dirs[:] = sorted(d for d in dirs if d not in ignored and not d.startswith('.'))
         for name in sorted(names):
@@ -245,14 +246,14 @@ def inspect_project(path: str, max_files: int = 120):
                 rel = item.relative_to(root)
                 if item.is_symlink():
                     continue
-                files.append(str(rel).replace('\\\\', '/'))
-                if len(files) >= max(1, min(int(max_files), 200)):
+                files.append(str(rel).replace('\\', '/'))
+                if len(files) >= limit:
                     break
             except (OSError, ValueError):
                 continue
-        if len(files) >= max(1, min(int(max_files), 200)):
+        if len(files) >= limit:
             break
-    return 'Project: ' + str(root) + '\\nFiles (' + str(len(files)) + '):\\n' + ('\\n'.join(files) if files else '(no files found)')
+    return 'Project: ' + str(root) + '\nFiles (' + str(len(files)) + '):\n' + ('\n'.join(files) if files else '(no files found)')
 
 def write_project_file(path: str, content: str, overwrite: bool = False):
     """Create or explicitly update a project file; preserve a timestamped backup on updates."""
@@ -270,7 +271,7 @@ def write_project_file(path: str, content: str, overwrite: bool = False):
         shutil.copy2(target, backup)
     temporary = target.with_name(target.name + '.nova-tmp')
     try:
-        temporary.write_text(content, encoding='utf-8', newline='\\n')
+        temporary.write_text(content, encoding='utf-8')
         temporary.replace(target)
     except Exception:
         try:
@@ -280,7 +281,7 @@ def write_project_file(path: str, content: str, overwrite: bool = False):
         raise
     result = f'File written: {target}'
     if backup:
-        result += f'\\nPrevious version backed up to: {backup}'
+        result += f'\nPrevious version backed up to: {backup}'
     return result
 
 def check_project_file(path: str):
@@ -297,7 +298,7 @@ def check_project_file(path: str):
         )
         if result.returncode == 0:
             return f'Python syntax check passed: {target}'
-        return f'Python syntax check failed (exit {result.returncode}):\\n{(result.stderr or result.stdout)[-6000:]}'
+        return f'Python syntax check failed (exit {result.returncode}):\n{(result.stderr or result.stdout)[-6000:]}'
     if suffix in {'.js', '.mjs', '.cjs'}:
         node = shutil.which('node')
         if not node:
@@ -308,7 +309,7 @@ def check_project_file(path: str):
         )
         if result.returncode == 0:
             return f'JavaScript syntax check passed: {target}'
-        return f'JavaScript syntax check failed (exit {result.returncode}):\\n{(result.stderr or result.stdout)[-6000:]}'
+        return f'JavaScript syntax check failed (exit {result.returncode}):\n{(result.stderr or result.stdout)[-6000:]}'
     if suffix in {'.html', '.htm'}:
         from html.parser import HTMLParser
         class Parser(HTMLParser):
