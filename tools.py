@@ -229,10 +229,119 @@ def google_search_and_open(query: str, result_number: int = 2):
     webbrowser.open(result['url'])
     return f'Opened Google organic result #{result_number}: {result["title"]} ({result["url"]})'
 
+
+def inspect_project(path: str, max_files: int = 120):
+    """Return a bounded project tree without entering dependency or VCS folders."""
+    root = _resolve_path(path)
+    if not root.is_dir():
+        raise NotADirectoryError(f'Project folder not found: {root}')
+    ignored = {'.git', '.venv', 'venv', 'node_modules', '__pycache__', '.next', 'dist', 'build', '.idea'}
+    files = []
+    for current, dirs, names in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in ignored and not d.startswith('.'))
+        for name in sorted(names):
+            item = Path(current) / name
+            try:
+                rel = item.relative_to(root)
+                if item.is_symlink():
+                    continue
+                files.append(str(rel).replace('\\\\', '/'))
+                if len(files) >= max(1, min(int(max_files), 200)):
+                    break
+            except (OSError, ValueError):
+                continue
+        if len(files) >= max(1, min(int(max_files), 200)):
+            break
+    return 'Project: ' + str(root) + '\\nFiles (' + str(len(files)) + '):\\n' + ('\\n'.join(files) if files else '(no files found)')
+
+def write_project_file(path: str, content: str, overwrite: bool = False):
+    """Create or explicitly update a project file; preserve a timestamped backup on updates."""
+    target = _resolve_path(path)
+    if target.exists() and not target.is_file():
+        raise IsADirectoryError('The target path is a directory.')
+    if target.exists() and not overwrite:
+        return f'File already exists; no changes made: {target}. Set overwrite=true only when the user requested an edit.'
+    target.parent.mkdir(parents=True, exist_ok=True)
+    backup = None
+    if target.exists():
+        from datetime import datetime
+        stamp = datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+        backup = target.with_name(target.name + '.nova-backup-' + stamp)
+        shutil.copy2(target, backup)
+    temporary = target.with_name(target.name + '.nova-tmp')
+    try:
+        temporary.write_text(content, encoding='utf-8', newline='\\n')
+        temporary.replace(target)
+    except Exception:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    result = f'File written: {target}'
+    if backup:
+        result += f'\\nPrevious version backed up to: {backup}'
+    return result
+
+def check_project_file(path: str):
+    """Run non-executing syntax checks for supported source files."""
+    target = _resolve_path(path)
+    if not target.is_file():
+        raise FileNotFoundError(f'File not found: {target}')
+    suffix = target.suffix.lower()
+    if suffix == '.py':
+        result = subprocess.run(
+            [sys.executable, '-m', 'py_compile', str(target)],
+            cwd=str(target.parent), capture_output=True, text=True, timeout=20,
+            shell=False
+        )
+        if result.returncode == 0:
+            return f'Python syntax check passed: {target}'
+        return f'Python syntax check failed (exit {result.returncode}):\\n{(result.stderr or result.stdout)[-6000:]}'
+    if suffix in {'.js', '.mjs', '.cjs'}:
+        node = shutil.which('node')
+        if not node:
+            return 'Node.js is not installed or not on PATH. JavaScript syntax check was not run.'
+        result = subprocess.run(
+            [node, '--check', str(target)], cwd=str(target.parent),
+            capture_output=True, text=True, timeout=20, shell=False
+        )
+        if result.returncode == 0:
+            return f'JavaScript syntax check passed: {target}'
+        return f'JavaScript syntax check failed (exit {result.returncode}):\\n{(result.stderr or result.stdout)[-6000:]}'
+    if suffix in {'.html', '.htm'}:
+        from html.parser import HTMLParser
+        class Parser(HTMLParser):
+            pass
+        try:
+            Parser().feed(target.read_text(encoding='utf-8'))
+            return f'HTML parser check completed (basic parsing only; not a full standards validator): {target}'
+        except Exception as exc:
+            return f'HTML parsing failed: {exc}'
+    if suffix == '.css':
+        source = target.read_text(encoding='utf-8')
+        if source.count('{') != source.count('}'):
+            return f'CSS check failed: unmatched curly braces in {target}'
+        return f'Basic CSS brace check passed: {target} (not a full CSS validator)'
+    return f'No syntax checker is configured for {suffix or "extensionless"} files. No code was executed.'
+
+def preview_html_project(path: str):
+    """Open an existing HTML file in the default browser for a user-requested preview."""
+    target = _resolve_path(path)
+    if not target.is_file() or target.suffix.lower() not in {'.html', '.htm'}:
+        raise ValueError('Preview requires an existing .html or .htm file.')
+    webbrowser.open(target.as_uri())
+    return f'Opened HTML preview in the default browser: {target}'
+
 def _tool(name, description, properties, required):
     return {'type':'function','function':{'name':name,'description':description,'parameters':{'type':'object','properties':properties,'required':required}}}
 
 TOOLS = [
+    _tool('inspect_project','Inspect a project folder and return a bounded file tree. Skips dependency, VCS, and hidden folders.',{'path':{'type':'string'},'max_files':{'type':'integer','minimum':1,'maximum':200}},['path']),
+    _tool('write_project_file','Create a project file or update it when the user explicitly requested edits. Existing files are backed up before replacement.',{'path':{'type':'string'},'content':{'type':'string'},'overwrite':{'type':'boolean'}},['path','content']),
+    _tool('check_project_file','Run a non-executing syntax/static check for Python, JavaScript, HTML, or basic CSS.',{'path':{'type':'string'}},['path']),
+    _tool('preview_html_project','Open an existing HTML file in the default browser.',{'path':{'type':'string'}},['path']),
+
     _tool('create_folder','Create a folder at an absolute path or a path relative to the user home in full mode; in limited mode only inside workspace.',{'path':{'type':'string'}},['path']),
     _tool('create_file','Create a UTF-8 text or code file. Use an absolute path in full access mode. Never overwrite unless explicitly requested.',{'path':{'type':'string'},'content':{'type':'string'},'overwrite':{'type':'boolean'}},['path','content']),
     _tool('read_file','Read a UTF-8 text file at a permitted path.',{'path':{'type':'string'}},['path']),
@@ -245,4 +354,4 @@ TOOLS = [
     _tool('google_search','Open a Google search results page in the default browser.',{'query':{'type':'string'}},['query']),
     _tool('google_search_and_open','Search Google and open a numbered organic result. Use result_number=2 when the user asks for the second website/result.',{'query':{'type':'string'},'result_number':{'type':'integer','minimum':1,'maximum':10}},['query']),
 ]
-FUNCTIONS = {f.__name__: f for f in [create_folder,create_file,read_file,list_directory,copy_path,move_path,open_folder,open_application,open_website,google_search,google_search_and_open]}
+FUNCTIONS = {f.__name__: f for f in [create_folder,create_file,read_file,list_directory,copy_path,move_path,open_folder,open_application,open_website,google_search,google_search_and_open,inspect_project,write_project_file,check_project_file,preview_html_project]}
