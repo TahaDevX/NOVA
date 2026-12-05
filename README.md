@@ -18,6 +18,8 @@ NOVA is an AI-powered desktop assistant for Windows. It provides a web-based cha
 
 ## Documentation
 
+- [AI Project Builder](PROJECT_BUILDER.md) — creating, inspecting, editing, checking, and previewing projects.
+
 - [Complete user guide](USER_GUIDE.md) — installation, configuration, everyday examples, voice, phone connection, troubleshooting, and safe use.
 - [Detailed project overview](README_EN.md)
 
