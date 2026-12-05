@@ -291,14 +291,12 @@ def check_project_file(path: str):
         raise FileNotFoundError(f'File not found: {target}')
     suffix = target.suffix.lower()
     if suffix == '.py':
-        result = subprocess.run(
-            [sys.executable, '-m', 'py_compile', str(target)],
-            cwd=str(target.parent), capture_output=True, text=True, timeout=20,
-            shell=False
-        )
-        if result.returncode == 0:
+        try:
+            source = target.read_text(encoding='utf-8')
+            compile(source, str(target), 'exec')
             return f'Python syntax check passed: {target}'
-        return f'Python syntax check failed (exit {result.returncode}):\n{(result.stderr or result.stdout)[-6000:]}'
+        except SyntaxError as exc:
+            return f'Python syntax check failed at line {exc.lineno}: {exc.msg}'
     if suffix in {'.js', '.mjs', '.cjs'}:
         node = shutil.which('node')
         if not node:
